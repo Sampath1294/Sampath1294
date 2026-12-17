@@ -1,0 +1,1 @@
+[![Sampath Tripuraneni — Data Analyst and Data Engineer. Credit Card Fraud and Risk Analytics with Tableau, E-Commerce Customer Retention and Revenue Analytics with Power BI, Real-Time Financial Transaction Data Pipeline with dbt Core, and Healthcare EHR and FHIR Data Lakehouse.](./profile.webp)](https://sampath1294.github.io/Sampath1294/)
