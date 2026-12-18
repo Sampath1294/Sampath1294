@@ -1,0 +1,257 @@
+name: Update GitHub profile statistics
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 12 * * 1'
+  push:
+    branches: [main]
+    paths: ['docs/index.html']
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: sampath-profile-pages
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out approved dashboard
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install image library
+        run: python -m pip install Pillow==11.3.0
+
+      - name: Refresh statistics and contributions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python - <<'PYTHON'
+          """Update the two footer panels of the approved Sampath1294 dashboard."""
+          import datetime as dt
+          import json
+          import os
+          from pathlib import Path
+          import urllib.request
+          import urllib.parse
+          from html.parser import HTMLParser
+          from PIL import Image, ImageDraw, ImageFont
+          
+          USER = "Sampath1294"
+          ROOT = Path(".")
+          BG = "#020719"
+          CYAN = "#25faff"
+          COLORS = ["#142032", "#124a41", "#19765f", "#1dbf80", "#4bef9c"]
+          LEVELS = {"NONE": 0, "FIRST_QUARTILE": 1, "SECOND_QUARTILE": 2, "THIRD_QUARTILE": 3, "FOURTH_QUARTILE": 4}
+          
+          def request(url, body=None, auth=False):
+              headers = {"User-Agent": "Sampath1294-profile-refresh", "Accept": "text/html" if url.startswith("https://github.com/users/") else "application/json"}
+              if auth:
+                  headers["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+                  headers["Content-Type"] = "application/json"
+              req = urllib.request.Request(url, data=json.dumps(body).encode() if body else None, headers=headers)
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  return response.read().decode("utf-8")
+          
+          def public_repos():
+              result = []
+              for page in range(1, 101):
+                  repos = json.loads(request(f"https://api.github.com/users/{USER}/repos?type=owner&per_page=100&page={page}"))
+                  if not isinstance(repos, list):
+                      raise RuntimeError("Unexpected public repository response")
+                  result.extend(r for r in repos if r["owner"]["login"].lower() == USER.lower() and not r["private"])
+                  if len(repos) < 100:
+                      return [len(result), sum(r["stargazers_count"] for r in result), sum(r["forks_count"] for r in result)]
+              raise RuntimeError("Repository pagination exceeded safety limit")
+          
+          def graphql_contributions(start, end):
+              query = """
+              query($login:String!, $start:DateTime!, $end:DateTime!){
+                user(login:$login){
+                  contributionsCollection(from:$start,to:$end){
+                    totalCommitContributions
+                    contributionCalendar { weeks { contributionDays { date contributionLevel } } }
+                  }
+                }
+              }"""
+              response = json.loads(request("https://api.github.com/graphql", {"query": query, "variables": {
+                  "login": USER, "start": start.isoformat(), "end": end.isoformat()
+              }}, auth=True))
+              if response.get("errors"):
+                  raise RuntimeError("GitHub GraphQL contribution query unavailable")
+              collection = response["data"]["user"]["contributionsCollection"]
+              calendar = {d["date"]: LEVELS[d["contributionLevel"]]
+                          for w in collection["contributionCalendar"]["weeks"] for d in w["contributionDays"]}
+              return int(collection["totalCommitContributions"]), calendar
+          
+          class CalendarParser(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.days = {}
+              def handle_starttag(self, tag, attrs):
+                  props = dict(attrs)
+                  day, level = props.get("data-date"), props.get("data-level")
+                  if day and level in {"0", "1", "2", "3", "4"}:
+                      self.days[day] = int(level)
+          
+          def compact(value):
+              if value is None:
+                  return "—"
+              return str(value) if value < 10000 else f"{value/1000:.1f}k"
+          
+          def fetch_metrics():
+              now = dt.datetime.now(dt.timezone.utc)
+              start = now - dt.timedelta(days=364)
+              start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+              today = now.date()
+              sunday = today - dt.timedelta(days=(today.weekday()+1)%7)
+              first = sunday - dt.timedelta(weeks=11)
+              repos, stars, forks = public_repos()
+              commits, calendar = None, {}
+              try:
+                  commits, calendar = graphql_contributions(start, now)
+                  source = "GitHub GraphQL public contributions"
+              except Exception as error:
+                  print(f"Contribution query unavailable ({type(error).__name__}); checking public contribution graph.")
+                  source = "Public GitHub contribution graph"
+                  try:
+                      parser = CalendarParser()
+                      parser.feed(request(f"https://github.com/users/{USER}/contributions?from={first.isoformat()}&to={today.isoformat()}"))
+                      calendar = parser.days
+                  except Exception:
+                      print("Public contribution graph unavailable; no chart data will be fabricated.")
+              days = [calendar.get((first+dt.timedelta(days=i)).isoformat()) if first+dt.timedelta(days=i)<=today else None for i in range(84)]
+              return {"user": USER, "asOf": today.isoformat(), "weekStart": first.isoformat(),
+                      "values": [compact(x) for x in [repos, commits, stars, forks]],
+                      "raw": {"repos": repos, "commits": commits, "stars": stars, "forks": forks},
+                      "days": days if any(d is not None for d in days) else None,
+                      "source": source,
+                      "commitDefinition": "Commit contributions visible to the GitHub API over the preceding 365 calendar days"}
+          
+          def patch_html():
+              path = ROOT/"docs/index.html"
+              s = path.read_text()
+              if "/* SAMPATH METRICS */" not in s:
+                  old = "g.fillStyle=C;g.fillText('—',57+i*74,475)"
+                  new = "g.fillStyle=C;g.fillText(profileMetrics?.values?.[i] ?? '—',57+i*74,475)"
+                  old_chart = "g.fillText('GitHub activity pending connection',495,483)"
+                  new_chart = """if(profileMetrics?.days){for(let i=0;i<84;i++){let level=profileMetrics.days[i];g.fillStyle=level==null?'#080e20':metricColors[level];g.fillRect(375+Math.floor(i/7)*20.4,463.5+(i%7)*4.55,16,3.65)}}else g.fillText('GitHub activity pending connection',495,483)"""
+                  assert s.count(old)==1 and s.count(old_chart)==1, "The approved canvas placeholders changed. Stop before writing."
+                  s = s.replace(old,new).replace(old_chart,new_chart)
+                  marker = "function frame(t){"
+                  assert s.count(marker)==1
+                  s = s.replace(marker, """/* SAMPATH METRICS */
+          let profileMetrics=null;
+          const metricColors=['#142032','#124a41','#19765f','#1dbf80','#4bef9c'];
+          fetch('./metrics.json',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(m=>{
+           if(m?.user==='Sampath1294'&&m.values?.length===4) profileMetrics=m;
+          }).catch(()=>{});
+          """+marker)
+              if "function openProjectHash()" not in s:
+                  # Root index.html was uploaded with the new project anchors; add the same
+                  # anchor handling to the published copy without altering its current links.
+                  patch = """
+          const projectAnchors=['banking','ecommerce','financial','healthcare'];
+          function openProjectHash(){
+           const i=projectAnchors.indexOf(location.hash.slice(1));
+           if(i<0)return;
+           if(settings.projects[i]){location.replace(settings.projects[i]);return}
+           panel.querySelector('h2').textContent=titles[i];
+           panel.querySelector('p').textContent='Project plan • '+details[i];
+           if(!panel.open)panel.showModal();
+          }
+          window.addEventListener('hashchange',openProjectHash);
+          openProjectHash();
+          """
+                  assert "const panel=" in s and "const settings=" in s
+                  a,b=s.rsplit("</script>",1)
+                  s=a+patch+"</script>"+b
+              return s
+          
+          def render_footer(metrics):
+              # profile.webp is the original approved backup. Do not overwrite it.
+              with Image.open(ROOT/"profile.webp") as im:
+                  image=im.convert("RGB")
+              assert image.size==(1440,810)
+              w,h=image.size
+              X=lambda x:round(x*w/920)
+              Y=lambda y:round(y*h/519)
+              draw=ImageDraw.Draw(image)
+              try:
+                  font=ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 17)
+              except OSError:
+                  font=ImageFont.load_default(size=17)
+              draw.rectangle((X(20),Y(463),X(319)-1,Y(479)-1),fill=BG)
+              for i,value in enumerate(metrics["values"]):
+                  draw.text((X(57+i*74),Y(471)),str(value),font=font,fill=CYAN,anchor="mm")
+              if metrics["days"] is not None:
+                  draw.rectangle((X(347),Y(463),X(643)-1,Y(496)-1),fill=BG)
+                  for i,level in enumerate(metrics["days"]):
+                      x,y=375+(i//7)*20.4,463.5+(i%7)*4.55
+                      draw.rectangle((X(x),Y(y),X(x+16)-1,Y(y+3.65)-1),fill="#080e20" if level is None else COLORS[level])
+              # Only these four tiles display statistics and contribution data.
+              tiles = {
+                  "band-06-01.webp": (0,432,334,474), "band-07-01.webp": (0,474,334,519),
+                  "band-06-02.webp": (334,432,660,474), "band-07-02.webp": (334,474,660,519)
+              }
+              for name,box in tiles.items():
+                  assert (ROOT/name).is_file(), f"Missing existing tile {name}"
+                  tile=image.crop((X(box[0]),Y(box[1]),X(box[2]),Y(box[3])))
+                  with Image.open(ROOT/name) as existing:
+                      assert tile.size==existing.size, f"Dimension mismatch {name}"
+                  tile.save(ROOT/name,lossless=True,method=6)
+          
+          def update(metrics):
+              # Validate before changing any file.
+              assert len(metrics["values"])==4
+              assert metrics["days"] is None or (len(metrics["days"])==84 and all(i is None or i in range(5) for i in metrics["days"]))
+              html=patch_html()
+              render_footer(metrics)
+              (ROOT/"docs/metrics.json").write_text(json.dumps(metrics,indent=2)+"\n")
+              (ROOT/"docs/index.html").write_text(html)
+          
+          if __name__=="__main__":
+              data=fetch_metrics()
+              update(data)
+              print("Statistics and contribution tiles updated:", data["raw"])
+          PYTHON
+
+      - name: Commit refreshed footer only
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add band-06-01.webp band-06-02.webp band-07-01.webp band-07-02.webp docs/metrics.json docs/index.html
+          if ! git diff --cached --quiet; then
+            git commit -m "Update GitHub profile statistics"
+            git push
+          fi
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload portfolio artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: refresh
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy portfolio
+        id: deployment
+        uses: actions/deploy-pages@v4
