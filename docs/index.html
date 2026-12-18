@@ -1,6 +1,6 @@
 <!doctype html><meta charset=utf-8><title>Sampath Tripuraneni • Data portfolio</title>
-<style>body{margin:0;display:grid;place-items:center;height:100dvh;background:#020514}canvas{width:min(100vw,177vh);cursor:pointer}</style>
-<canvas width=1920 height=1080 title="Click background to pause or resume"></canvas>
+<style>body{margin:0;display:grid;place-items:center;height:100dvh;background:#020514}canvas{width:min(100vw,177vh);cursor:default}</style>
+<canvas width=1920 height=1080 title="Sampath Tripuraneni data portfolio"></canvas>
 <script>
 let c=document.querySelector('canvas'),g=c.getContext('2d'),im=new Image,pi=Math.PI*2,C='#25faff',P='#ff57ef',Y='#ffca52';
 g.scale(1920/920,1080/519)
@@ -74,7 +74,7 @@ const names=['Python','SQL (PostgreSQL)','Tableau','Power BI','PySpark','Airflow
 const titles=['Credit Card Fraud & Risk Analytics','E-Commerce Customer Retention & Revenue Analytics','Real-Time Financial Transaction Data Pipeline','Healthcare EHR & FHIR Data Lakehouse'];
 const details=['Explore suspicious transactions and loss patterns using Python, SQL and Tableau.','Compare repeat purchases and revenue across customer segments using Python, SQL and Power BI.','Stream payments with Kafka and PySpark. Schedule dbt checks and daily reconciliation in PostgreSQL with Airflow.','Validate synthetic FHIR records in PySpark and organize clinical data in Delta Lake using Airflow.'];
 const panel=document.querySelector('dialog'),root=document.createElement('main');
-c.before(root);root.append(c);c.onclick=()=>run=!run;
+c.before(root);root.append(c);
 function area(label,url,x,y,w,h,msg){
  const el=document.createElement(url?'a':'button');
  if(url){el.href=url;if(!url.startsWith('mailto:')){el.target='_blank';el.rel='noopener noreferrer'}}
@@ -86,14 +86,14 @@ function area(label,url,x,y,w,h,msg){
 const user=settings.github||location.hostname.match(/^([a-z0-9-]+)\.github\.io$/i)?.[1];
 const gh=user?'https://github.com/'+user:'';
 function account(label,suffix,...rect){area(label,gh&&gh+suffix,...rect,'GitHub username pending. This link will activate when the profile is configured.')}
-account('GitHub profile','',0,0,148,27);
+
 function row(edges,y,h,ids){ids.forEach((id,i)=>area(names[id]+' documentation',tech[id],edges[i],y,edges[i+1]-edges[i],h))}
 row([207,271,326,390,457,516,577,627,678,738,790,833,903],164,33,names.map((_,i)=>i));
 [[178,351],[355,535],[545,722],[727,909]].forEach(([l,r],i)=>area(titles[i],settings.projects[i],l,251,r-l,147,'Project plan • '+details[i]));
 row([185,239,287,345],399,22,[0,1,2]);row([364,418,467,526],399,22,[0,1,3]);row([549,585,618,651,687,719],399,22,[0,4,6,5,9]);row([732,775,814,857,906],399,22,[0,4,5,8]);
-account('Featured projects','?tab=repositories',376,202,618-376,23);
-account('GitHub statistics','',10,442,316,60);account('Contribution activity','?tab=overview',337,442,317,60);
-area('LinkedIn',settings.linkedin,670,445,235,27);area('Email Sampath','mailto:'+settings.email,670,474,235,27);
+
+
+area('LinkedIn',settings.linkedin,670,445,235,27);
 
 const projectAnchors=['banking','ecommerce','financial','healthcare'];
 function openProjectHash(){
